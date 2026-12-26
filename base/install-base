@@ -1,0 +1,120 @@
+#!/bin/sh
+# Build Debian 13 "trixie" armhf base rootfs for Omarchy Debian (iPad mini 1 / apple-armv7).
+# Produces /debroot (or $DEBROOT) with merged /usr, systemd, Wayland Omarchy stack,
+# zram/earlyoom tuning packages, and user `tablet` (UID 1000). No kernel or wireless-regdb.
+set -eu
+
+arch="${DEBIAN_ARCH:-armhf}"
+case "$arch" in
+    armhf|arm64) ;;
+    *) echo "install-base: unsupported Debian architecture: $arch" >&2; exit 2 ;;
+esac
+
+debroot="${DEBROOT:-/debroot}"
+export DEBIAN_FRONTEND=noninteractive
+
+if [ "${SKIP_HOST_DEPS:-0}" != "1" ]; then
+    apt-get update -q
+    apt-get install -y -q --no-install-recommends mmdebstrap ca-certificates arch-test
+fi
+
+# Register qemu-arm in binfmt_misc with the F flag if host cannot execute armhf natively
+# and no working qemu-arm binfmt entry is already registered.
+binfmt=/proc/sys/fs/binfmt_misc
+entry="$binfmt/omarchy-debian-base-arm"
+mounted=
+cleanup() {
+    [ ! -e "$entry" ] || echo -1 > "$entry"
+    [ -z "$mounted" ] || umount "$binfmt"
+}
+trap cleanup EXIT
+
+if [ "$arch" = "armhf" ] && ! arch-test armhf >/dev/null 2>&1; then
+    if [ "${SKIP_HOST_DEPS:-0}" != "1" ]; then
+        apt-get install -y -q --no-install-recommends qemu-user
+    fi
+    if [ ! -e "$binfmt/register" ]; then
+        mount -t binfmt_misc binfmt_misc "$binfmt"
+        mounted=1
+    fi
+    if ! arch-test armhf >/dev/null 2>&1; then
+        printf '%s' ':omarchy-debian-base-arm:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-arm:F' \
+            > "$binfmt/register"
+    fi
+    arch-test armhf
+fi
+
+rm -rf "$debroot"
+mkdir -p "$debroot"
+
+sources=$(mktemp /tmp/omarchy-debian-sources.XXXXXX)
+trap 'rm -f "$sources"; cleanup' EXIT
+cat > "$sources" <<'SOURCES'
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: trixie trixie-updates
+Components: main non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: http://deb.debian.org/debian-security
+Suites: trixie-security
+Components: main non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+SOURCES
+
+PACKAGES="systemd,systemd-sysv,udev,mount,dbus,dbus-user-session,libpam-systemd,systemd-timesyncd"
+PACKAGES="$PACKAGES,openssh-server,openssh-client,sudo,python3,kmod,iproute2,iputils-ping"
+PACKAGES="$PACKAGES,e2fsprogs,dosfstools,util-linux,procps,iwd,openresolv,bluez"
+PACKAGES="$PACKAGES,ca-certificates,tzdata,openssl,less,nano,polkitd,seatd"
+PACKAGES="$PACKAGES,systemd-zram-generator,earlyoom,brightnessctl,iio-sensor-proxy"
+PACKAGES="$PACKAGES,greetd,labwc,waybar,fuzzel,wvkbd,foot,mako-notifier,swaybg,libnotify-bin"
+PACKAGES="$PACKAGES,wl-clipboard,grim,wlr-randr"
+PACKAGES="$PACKAGES,fonts-jetbrains-mono,fonts-dejavu-core,fonts-font-awesome"
+PACKAGES="$PACKAGES,libgles2,libegl1,libgbm1,mesa-utils"
+PACKAGES="$PACKAGES,pipewire,pipewire-pulse,pipewire-alsa,wireplumber,alsa-utils"
+PACKAGES="$PACKAGES,neovim,tmux,btop,lf,dillo,w3m,git,curl,jq"
+
+mmdebstrap --variant=minbase --mode=root --format=directory --architectures="$arch" \
+    --skip=chroot/mount/proc,chroot/mount/sys \
+    --aptopt='APT::Install-Recommends "false"' \
+    --aptopt='APT::Install-Suggests "false"' \
+    --include="$PACKAGES" \
+    --extract-hook='mount -t proc -o nosuid,nodev,noexec proc "$1/proc"' \
+    --customize-hook='rm -f "$1/etc/apt/sources.list" "$1"/etc/apt/sources.list.d/*' \
+    --customize-hook="cp $sources \"\$1/etc/apt/sources.list.d/debian.sources\"" \
+    --customize-hook='groups="sudo,video,audio,input,render"; for g in netdev bluetooth; do grep -q "^$g:" "$1/etc/group" && groups="$groups,$g"; done; chroot "$1" useradd --create-home --uid 1000 --user-group --groups "$groups" --shell /bin/bash tablet' \
+    --customize-hook='chroot "$1" systemctl enable systemd-networkd.service serial-getty@ttyGS0.service iwd.service bluetooth.service greetd.service seatd.service earlyoom.service' \
+    --customize-hook='chroot "$1" systemctl disable systemd-networkd-wait-online.service' \
+    --customize-hook='ln -sf /usr/lib/systemd/system/greetd.service "$1/etc/systemd/system/display-manager.service"' \
+    --customize-hook='chroot "$1" dpkg-query -W -f "\${Package} \${Version} \${Architecture}\n" > "$1/etc/debian-packages.lock"' \
+    --customize-hook='umount "$1/proc"' \
+    trixie "$debroot" "$sources"
+
+# Clean host-specific state, credentials, and any accidentally present qemu binaries.
+rm -f "$debroot/etc/ssh/ssh_host_"*
+rm -f "$debroot/usr/bin/qemu-"*
+: > "$debroot/etc/machine-id"
+rm -f "$debroot/var/lib/dbus/machine-id"
+
+# Sanity assertions matching Orchard's contract.
+test "$(readlink "$debroot/lib")" = "usr/lib"
+test "$(readlink "$debroot/bin")" = "usr/bin"
+test "$(readlink "$debroot/sbin")" = "usr/sbin"
+test -x "$debroot/usr/bin/dpkg"
+test -x "$debroot/usr/sbin/resize2fs"
+test -x "$debroot/usr/sbin/fsck.vfat"
+test -x "$debroot/usr/sbin/chpasswd"
+test -x "$debroot/usr/sbin/sshd"
+test -x "$debroot/usr/lib/systemd/systemd"
+test -x "$debroot/usr/bin/labwc"
+test -x "$debroot/usr/bin/waybar"
+test -x "$debroot/usr/bin/fuzzel"
+test -x "$debroot/usr/bin/foot"
+test -x "$debroot/usr/sbin/greetd"
+test -x "$debroot/usr/libexec/bluetooth/bluetoothd" -a -x "$debroot/usr/bin/bluetoothctl"
+test -x "$debroot/usr/libexec/iwd" -a -x "$debroot/usr/bin/iwctl" -a -x "$debroot/usr/sbin/resolvconf"
+test ! -e "$debroot/usr/lib/modules"
+test -z "$(ls "$debroot/proc")"
+! grep -q '^wireless-regdb ' "$debroot/etc/debian-packages.lock"
+! grep -q '^linux-image-' "$debroot/etc/debian-packages.lock"

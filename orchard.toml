@@ -1,0 +1,9 @@
+# This repository is an Orchard distribution project.
+# See Orchard's docs/distribution-contract.md.
+name = "omarchy-debian"
+
+[release]
+build = "tools/build.py"
+selects-platform = true
+# Root-only release: Orchard provides the kernel (.deb), m1n1-armv7, board data, and install tools.
+inputs = []

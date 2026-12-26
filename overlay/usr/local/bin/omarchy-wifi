@@ -1,0 +1,45 @@
+#!/bin/sh
+# Touch-friendly Wi-Fi picker backed by iwd (iwctl).
+set -eu
+
+if ! command -v iwctl >/dev/null 2>&1; then
+    notify-send "Wi-Fi" "iwctl not installed" 2>/dev/null || echo "iwctl not installed" >&2
+    exit 1
+fi
+
+DEV=$(iwctl device list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | awk '/station/ {print $1; exit}')
+if [ -z "$DEV" ]; then
+    notify-send "Wi-Fi" "No Wi-Fi adapter found (wlan0)" 2>/dev/null || echo "No Wi-Fi adapter found" >&2
+    exit 1
+fi
+
+iwctl station "$DEV" scan >/dev/null 2>&1 || true
+sleep 1
+
+NETWORKS=$(iwctl station "$DEV" get-networks 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | tail -n +5 | sed 's/^[ >]*//' | awk 'NF {print $1}')
+MENU=$(printf 'Disconnect\nOpen iwctl shell\n%s\n' "$NETWORKS")
+
+choice=$(printf '%s\n' "$MENU" | fuzzel --dmenu --prompt "Wi-Fi ($DEV) > ") || exit 0
+[ -n "$choice" ] || exit 0
+
+case "$choice" in
+    Disconnect)
+        iwctl station "$DEV" disconnect
+        notify-send "Wi-Fi" "Disconnected $DEV" 2>/dev/null || true
+        ;;
+    "Open iwctl shell")
+        exec foot --title "iwctl" iwctl
+        ;;
+    *)
+        pass=$(printf '' | fuzzel --dmenu --password --prompt "Password for $choice > " || true)
+        if [ -n "$pass" ]; then
+            iwctl --passphrase "$pass" station "$DEV" connect "$choice" && \
+                notify-send "Wi-Fi" "Connected to $choice" 2>/dev/null || \
+                notify-send "Wi-Fi" "Failed connecting to $choice" 2>/dev/null
+        else
+            iwctl station "$DEV" connect "$choice" && \
+                notify-send "Wi-Fi" "Connected to $choice" 2>/dev/null || \
+                notify-send "Wi-Fi" "Failed connecting to $choice" 2>/dev/null
+        fi
+        ;;
+esac

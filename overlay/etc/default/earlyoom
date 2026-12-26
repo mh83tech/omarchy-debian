@@ -1,0 +1,2 @@
+# Protect compositor, shell, audio, and SSH from OOM kills on 512 MB RAM.
+EARLYOOM_ARGS="-r 60 -m 8 -s 10 --avoid '(^|/)(systemd|labwc|waybar|dbus-daemon|pipewire|wireplumber|sshd|greetd)$' --prefer '(^|/)(dillo|netsurf|python3)$'"

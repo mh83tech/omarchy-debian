@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Zero-dependency streaming AI agent TUI and SSH remote-agent launcher for 32-bit Debian armhf."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+DEFAULT_CONFIG_PATH = Path.home() / '.config/omarchy/agents.json'
+
+DEFAULT_CONFIG = {
+    'default_profile': 'ollama-local',
+    'profiles': {
+        'openai': {
+            'provider': 'openai',
+            'endpoint': 'https://api.openai.com/v1/chat/completions',
+            'model': 'gpt-4o-mini',
+            'api_key_env': 'OPENAI_API_KEY',
+        },
+        'anthropic': {
+            'provider': 'anthropic',
+            'endpoint': 'https://api.anthropic.com/v1/messages',
+            'model': 'claude-sonnet-4-20250514',
+            'api_key_env': 'ANTHROPIC_API_KEY',
+        },
+        'gemini': {
+            'provider': 'gemini',
+            'endpoint': 'https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse',
+            'model': 'gemini-2.5-flash',
+            'api_key_env': 'GEMINI_API_KEY',
+        },
+        'openrouter': {
+            'provider': 'openai',
+            'endpoint': 'https://openrouter.ai/api/v1/chat/completions',
+            'model': 'anthropic/claude-sonnet-4',
+            'api_key_env': 'OPENROUTER_API_KEY',
+        },
+        'ollama-local': {
+            'provider': 'ollama',
+            'endpoint': 'http://127.0.0.1:11434/api/chat',
+            'model': 'qwen2.5-coder:3b',
+            'api_key_env': '',
+        },
+        'remote-devbox': {
+            'provider': 'ssh',
+            'host': 'user@devbox.local',
+            'command': 'claude',
+        },
+    },
+}
+
+
+def load_config(path=DEFAULT_CONFIG_PATH):
+    path = Path(path)
+    if path.is_file():
+        return json.loads(path.read_text())
+    return DEFAULT_CONFIG
+
+
+def build_request(profile, messages, api_key=None):
+    """Build (url, headers, json_body_dict) for supported HTTP providers."""
+    provider = profile['provider']
+    model = profile.get('model', '')
+    endpoint = profile['endpoint']
+
+    if provider == 'openai':
+        headers = {'Content-Type': 'application/json'}
+        if api_key:
+            headers['Authorization'] = f'Bearer {api_key}'
+        body = {'model': model, 'messages': messages, 'stream': True}
+        return endpoint, headers, body
+
+    if provider == 'anthropic':
+        headers = {
+            'Content-Type': 'application/json',
+            'anthropic-version': '2023-06-01',
+        }
+        if api_key:
+            headers['x-api-key'] = api_key
+        system_msgs = [m['content'] for m in messages if m['role'] == 'system']
+        chat_msgs = [m for m in messages if m['role'] != 'system']
+        body = {'model': model, 'max_tokens': 2048, 'messages': chat_msgs, 'stream': True}
+        if system_msgs:
+            body['system'] = '\n'.join(system_msgs)
+        return endpoint, headers, body
+
+    if provider == 'gemini':
+        url = endpoint.format(model=model)
+        if api_key:
+            sep = '&' if '?' in url else '?'
+            url = f'{url}{sep}key={api_key}'
+        contents = []
+        system_parts = []
+        for msg in messages:
+            if msg['role'] == 'system':
+                system_parts.append({'text': msg['content']})
+            else:
+                role = 'model' if msg['role'] == 'assistant' else 'user'
+                contents.append({'role': role, 'parts': [{'text': msg['content']}]})
+        body = {'contents': contents}
+        if system_parts:
+            body['systemInstruction'] = {'parts': system_parts}
+        return url, {'Content-Type': 'application/json'}, body
+
+    if provider == 'ollama':
+        body = {'model': model, 'messages': messages, 'stream': True}
+        return endpoint, {'Content-Type': 'application/json'}, body
+
+    raise ValueError(f'Unsupported HTTP provider: {provider}')
+
+
+def parse_stream_line(provider, line):
+    """Extract text delta from one SSE or NDJSON line."""
+    line = line.strip()
+    if not line:
+        return ''
+    if provider in ('openai', 'anthropic', 'gemini'):
+        if not line.startswith('data:'):
+            return ''
+        payload = line[5:].strip()
+        if payload == '[DONE]':
+            return ''
+        data = json.loads(payload)
+        if provider == 'openai':
+            choices = data.get('choices') or []
+            if choices:
+                return choices[0].get('delta', {}).get('content') or ''
+            return ''
+        if provider == 'anthropic':
+            if data.get('type') == 'content_block_delta':
+                return data.get('delta', {}).get('text') or ''
+            return ''
+        if provider == 'gemini':
+            candidates = data.get('candidates') or []
+            if candidates:
+                parts = candidates[0].get('content', {}).get('parts') or []
+                return ''.join(p.get('text', '') for p in parts)
+            return ''
+    if provider == 'ollama':
+        data = json.loads(line)
+        return (data.get('message') or {}).get('content') or ''
+    return ''
+
+
+def stream_reply(profile, messages):
+    provider = profile['provider']
+    key_env = profile.get('api_key_env', '')
+    api_key = os.environ.get(key_env) if key_env else None
+    if key_env and not api_key:
+        raise RuntimeError(f'Environment variable {key_env} is not set')
+    url, headers, body = build_request(profile, messages, api_key)
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode('utf-8'),
+        headers=headers,
+        method='POST',
+    )
+    chunks = []
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        for raw_line in resp:
+            try:
+                delta = parse_stream_line(provider, raw_line.decode('utf-8', errors='replace'))
+            except json.JSONDecodeError:
+                continue
+            if delta:
+                sys.stdout.write(delta)
+                sys.stdout.flush()
+                chunks.append(delta)
+    sys.stdout.write('\n')
+    sys.stdout.flush()
+    return ''.join(chunks)
+
+
+def launch_ssh(profile):
+    host = profile.get('host', '').strip()
+    remote_cmd = profile.get('command', '').strip()
+    if not host:
+        raise SystemExit('SSH profile missing "host" field in ~/.config/omarchy/agents.json')
+    if not shutil.which('ssh'):
+        raise SystemExit('ssh not found')
+    argv = ['ssh', '-t', host]
+    if remote_cmd:
+        argv.append(remote_cmd)
+    os.execvp('ssh', argv)
+
+
+def pick_profile(cfg):
+    profiles = cfg.get('profiles', {})
+    names = sorted(profiles.keys())
+    if os.environ.get('WAYLAND_DISPLAY') and shutil.which('fuzzel') and not sys.stdin.isatty():
+        proc = subprocess.run(
+            ['fuzzel', '--dmenu', '--prompt', 'Agent > '],
+            input='\n'.join(names) + '\n',
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        chosen = proc.stdout.strip()
+        if chosen in profiles:
+            return chosen
+    default = cfg.get('default_profile')
+    print('Omarchy Agents (32-bit armhf)')
+    for i, name in enumerate(names, 1):
+        p = profiles[name]
+        mark = '*' if name == default else ' '
+        detail = p.get('host') or p.get('model') or ''
+        print(f'  {i}) {mark} {name:14s} [{p.get("provider")}] {detail}')
+    raw = input(f'Select profile [{default or names[0]}]: ').strip()
+    if not raw:
+        return default if default in profiles else names[0]
+    if raw.isdigit() and 1 <= int(raw) <= len(names):
+        return names[int(raw) - 1]
+    if raw in profiles:
+        return raw
+    raise SystemExit(f'Unknown profile: {raw}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('profile', nargs='?', help='profile name from ~/.config/omarchy/agents.json')
+    parser.add_argument('--list', action='store_true', help='list configured profiles')
+    parser.add_argument('--config', type=Path, default=DEFAULT_CONFIG_PATH)
+    parser.add_argument('--prompt', help='single-shot prompt instead of interactive loop')
+    args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    profiles = cfg.get('profiles', {})
+    if args.list:
+        for name in sorted(profiles):
+            p = profiles[name]
+            print(f'{name}\t{p.get("provider")}\t{p.get("model") or p.get("host") or ""}')
+        return
+
+    name = args.profile or pick_profile(cfg)
+    if name not in profiles:
+        raise SystemExit(f'Unknown profile {name!r}')
+    profile = profiles[name]
+
+    if profile.get('provider') == 'ssh':
+        launch_ssh(profile)
+        return
+
+    messages = [{'role': 'system', 'content': 'You are a concise Linux & coding assistant running on Omarchy Debian (ARMv7).'}]
+    if args.prompt:
+        messages.append({'role': 'user', 'content': args.prompt})
+        stream_reply(profile, messages)
+        return
+
+    print(f'Connected to profile "{name}" ({profile.get("provider")} / {profile.get("model")}). Type /exit to quit.')
+    while True:
+        try:
+            user_input = input('\nYou > ').strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not user_input:
+            continue
+        if user_input in ('/exit', '/quit'):
+            break
+        if user_input == '/clear':
+            messages = messages[:1]
+            print('Conversation cleared.')
+            continue
+        messages.append({'role': 'user', 'content': user_input})
+        print('\nAgent > ', end='', flush=True)
+        try:
+            reply = stream_reply(profile, messages)
+            messages.append({'role': 'assistant', 'content': reply})
+        except (RuntimeError, urllib.error.URLError, TimeoutError, OSError) as exc:
+            print(f'\n[error] {exc}', file=sys.stderr)
+            messages.pop()
+
+
+if __name__ == '__main__':
+    main()

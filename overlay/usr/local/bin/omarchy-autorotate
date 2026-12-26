@@ -1,0 +1,26 @@
+#!/bin/sh
+# Auto-rotate display via iio-sensor-proxy (monitor-sensor) and wlr-randr.
+set -eu
+
+LOCK_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/rotation-locked"
+command -v monitor-sensor >/dev/null 2>&1 || exit 0
+command -v wlr-randr >/dev/null 2>&1 || exit 0
+
+get_output() {
+    wlr-randr 2>/dev/null | awk '/^[^ ]/ {print $1; exit}'
+}
+
+monitor-sensor 2>/dev/null | while IFS= read -r line; do
+    [ -f "$LOCK_FILE" ] && continue
+    transform=""
+    case "$line" in
+        *"orientation changed: normal"*) transform="normal" ;;
+        *"orientation changed: left-up"*) transform="270" ;;
+        *"orientation changed: right-up"*) transform="90" ;;
+        *"orientation changed: bottom-up"*) transform="180" ;;
+    esac
+    if [ -n "$transform" ]; then
+        out=$(get_output)
+        [ -n "$out" ] && wlr-randr --output "$out" --transform "$transform" >/dev/null 2>&1 || true
+    fi
+done

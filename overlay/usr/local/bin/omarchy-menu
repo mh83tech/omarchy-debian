@@ -1,0 +1,81 @@
+#!/bin/sh
+# Omarchy Debian master action menu (fuzzel --dmenu).
+set -eu
+
+MENU=$(cat <<'EOF'
+Terminal
+AI Agents
+Themes
+Wi-Fi
+Bluetooth
+Display & Rotate
+Toggle Keyboard
+Files (lf)
+Browser (dillo)
+System Monitor (btop)
+System Info
+System Update (apt)
+Power
+EOF
+)
+
+choice=$(printf '%s\n' "$MENU" | fuzzel --dmenu --prompt "OMARCHY > ") || exit 0
+[ -n "$choice" ] || exit 0
+
+case "$choice" in
+    Terminal)
+        exec foot
+        ;;
+    "AI Agents")
+        exec foot --title "Omarchy Agent" omarchy-agent
+        ;;
+    Themes)
+        exec omarchy-theme-set
+        ;;
+    Wi-Fi)
+        exec omarchy-wifi
+        ;;
+    Bluetooth)
+        exec omarchy-bluetooth
+        ;;
+    "Display & Rotate")
+        exec omarchy-display
+        ;;
+    "Toggle Keyboard")
+        exec omarchy-kbd toggle
+        ;;
+    "Files (lf)")
+        exec foot --title "Files" lf
+        ;;
+    "Browser (dillo)")
+        exec dillo
+        ;;
+    "System Monitor (btop)")
+        exec foot --title "Monitor" btop
+        ;;
+    "System Info")
+        exec foot --title "System Info" sh -c 'omarchy-sysinfo; printf "\nPress Enter to close..."; read _'
+        ;;
+    "System Update (apt)")
+        exec foot --title "apt update" sh -c 'sudo apt update && sudo apt upgrade; printf "\nPress Enter to close..."; read _'
+        ;;
+    Power)
+        pwr=$(printf '%s\n' "Screen Off" "Restart Session" "Reboot" "Power Off" | fuzzel --dmenu --prompt "POWER > ") || exit 0
+        case "$pwr" in
+            "Screen Off")
+                for b in /sys/class/backlight/*; do
+                    [ -w "$b/brightness" ] && echo 0 > "$b/brightness"
+                done
+                ;;
+            "Restart Session")
+                exec labwc --exit
+                ;;
+            Reboot)
+                exec systemctl reboot
+                ;;
+            "Power Off")
+                exec systemctl poweroff
+                ;;
+        esac
+        ;;
+esac

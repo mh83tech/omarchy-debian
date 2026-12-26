@@ -1,0 +1,21 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install artwork test dependency
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends librsvg2-bin
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v

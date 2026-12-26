@@ -1,0 +1,20 @@
+#!/bin/sh
+# Signal /run/orchard-ready once SSH, usb0, and serial console are active.
+set -u
+missing() {
+    systemctl is-active --quiet ssh.service || { echo ssh; return; }
+    ip -4 address show dev usb0 2>/dev/null | grep -q 'inet 172\.16\.42\.1/' || { echo usb0; return; }
+    systemctl is-active --quiet serial-getty@ttyGS0.service || { echo serial-getty@ttyGS0; return; }
+}
+n=0
+while :; do
+    what=$(missing)
+    if [ -z "$what" ]; then
+        touch /run/orchard-ready
+        echo 'Omarchy Debian ready'
+        exit 0
+    fi
+    [ "$n" -lt 300 ] || { echo "not ready: $what" >&2; exit 1; }
+    sleep 0.1
+    n=$((n + 1))
+done

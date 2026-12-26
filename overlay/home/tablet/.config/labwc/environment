@@ -1,0 +1,7 @@
+XCURSOR_SIZE=24
+QT_QPA_PLATFORM=wayland
+GDK_BACKEND=wayland
+MOZ_ENABLE_WAYLAND=1
+OMARCHY_PATH=/usr/share/omarchy-debian
+EDITOR=nvim
+TERMINAL=foot

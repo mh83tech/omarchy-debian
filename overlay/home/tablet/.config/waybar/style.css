@@ -1,0 +1,78 @@
+@import "colors.css";
+
+* {
+  border: none;
+  border-radius: 0;
+  font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+  font-size: 13px;
+  font-weight: 600;
+  min-height: 0;
+}
+
+window#waybar {
+  background: @bg_dark;
+  color: @fg;
+  border-bottom: 2px solid @muted;
+}
+
+#custom-omarchy {
+  background: @accent;
+  color: @bg_dark;
+  padding: 0 14px;
+  margin: 4px 2px 4px 4px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+#custom-kbd,
+#custom-display {
+  background: @bg_light;
+  color: @fg_bright;
+  padding: 0 10px;
+  margin: 4px 2px;
+  border: 1px solid @muted;
+}
+
+#taskbar button {
+  padding: 0 10px;
+  margin: 4px 2px;
+  background: @bg;
+  color: @fg;
+  border: 1px solid @muted;
+}
+
+#taskbar button.active {
+  background: @selection;
+  color: @fg_bright;
+  border-color: @accent;
+}
+
+#clock {
+  color: @fg_bright;
+  padding: 0 10px;
+}
+
+#memory,
+#network,
+#pulseaudio,
+#battery {
+  padding: 0 9px;
+  margin: 4px 2px;
+  background: @bg;
+  color: @fg;
+  border: 1px solid @muted;
+}
+
+#network.disconnected,
+#battery.critical {
+  color: @red;
+  border-color: @red;
+}
+
+#battery.warning {
+  color: @yellow;
+}
+
+#battery.charging {
+  color: @green;
+}

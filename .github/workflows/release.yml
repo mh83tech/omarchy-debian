@@ -1,0 +1,73 @@
+name: Release (armv7 / armhf)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.1.0)
+        required: true
+      orchard_tag:
+        description: Orchard release tag or 'dev'
+        required: false
+        default: dev
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-armv7:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            mmdebstrap qemu-user-static binfmt-support debian-archive-keyring arch-test \
+            zstd librsvg2-bin e2fsprogs dosfstools python3-venv gpg curl
+
+      - name: Fetch Orchard snapshot and validator venv
+        env:
+          ORCHARD_INPUT: ${{ inputs.orchard_tag || 'dev' }}
+        run: |
+          set -euo pipefail
+          TAG="$ORCHARD_INPUT"
+          if [[ "$TAG" == "dev" ]]; then
+            TAG=$(curl -fsSL https://github.com/OrchardLinux/orchard/releases/download/dev/latest.json \
+              | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')
+          fi
+          git clone --quiet --depth 1 --branch "$TAG" https://github.com/OrchardLinux/orchard.git .orchard
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -e './.orchard[validate]'
+
+      - name: Build and audit Omarchy Debian armv7 release
+        run: |
+          set -euo pipefail
+          VERSION="${{ inputs.tag || github.ref_name }}"
+          .venv/bin/python tools/build.py --platform apple-armv7 --version "$VERSION" --output "out/releases/$VERSION"
+          PYTHONPATH=.orchard/src .venv/bin/python -m orchard.manifests \
+            "out/releases/$VERSION/index.toml" "out/releases/$VERSION/release.toml" --verify-local
+
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ inputs.tag || github.ref_name }}"
+          PYTHONPATH=.orchard/src .venv/bin/python -m orchard.image.publish \
+            --distro omarchy-debian \
+            --repository "${{ github.repository }}" \
+            --tag "$VERSION" \
+            --release-dir "out/releases/$VERSION" \
+            --output "out/publication"
+          gh release create "$VERSION" out/publication/* \
+            --draft \
+            --title "Omarchy Debian $VERSION (iPad mini 1 / armhf)" \
+            --notes "32-bit Debian 13 (trixie, armhf) Omarchy-style desktop for Apple A5 (iPad mini 1 A1432 / p105) with cross-compiled OrchardLinux/mesa SGX543 GPU support."

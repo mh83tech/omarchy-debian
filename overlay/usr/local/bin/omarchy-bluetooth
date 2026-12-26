@@ -1,0 +1,33 @@
+#!/bin/sh
+# Touch-friendly Bluetooth menu backed by BlueZ (bluetoothctl).
+set -eu
+
+MENU=$(cat <<'EOF'
+Power On
+Power Off
+Scan & Open bluetoothctl
+Paired Devices
+EOF
+)
+
+choice=$(printf '%s\n' "$MENU" | fuzzel --dmenu --prompt "Bluetooth > ") || exit 0
+[ -n "$choice" ] || exit 0
+
+case "$choice" in
+    "Power On")
+        bluetoothctl power on
+        notify-send "Bluetooth" "Powered on" 2>/dev/null || true
+        ;;
+    "Power Off")
+        bluetoothctl power off
+        notify-send "Bluetooth" "Powered off" 2>/dev/null || true
+        ;;
+    "Scan & Open bluetoothctl")
+        exec foot --title "Bluetooth" sh -c 'bluetoothctl --timeout 10 scan on; exec bluetoothctl'
+        ;;
+    "Paired Devices")
+        dev=$(bluetoothctl devices Paired 2>/dev/null | sed 's/^Device //' | fuzzel --dmenu --prompt "Connect > ") || exit 0
+        mac=$(printf '%s' "$dev" | awk '{print $1}')
+        [ -n "$mac" ] && bluetoothctl connect "$mac"
+        ;;
+esac

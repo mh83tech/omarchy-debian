@@ -1,0 +1,40 @@
+{
+  "default_profile": "ollama-local",
+  "profiles": {
+    "openai": {
+      "provider": "openai",
+      "endpoint": "https://api.openai.com/v1/chat/completions",
+      "model": "gpt-4o-mini",
+      "api_key_env": "OPENAI_API_KEY"
+    },
+    "anthropic": {
+      "provider": "anthropic",
+      "endpoint": "https://api.anthropic.com/v1/messages",
+      "model": "claude-sonnet-4-20250514",
+      "api_key_env": "ANTHROPIC_API_KEY"
+    },
+    "gemini": {
+      "provider": "gemini",
+      "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse",
+      "model": "gemini-2.5-flash",
+      "api_key_env": "GEMINI_API_KEY"
+    },
+    "openrouter": {
+      "provider": "openai",
+      "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+      "model": "anthropic/claude-sonnet-4",
+      "api_key_env": "OPENROUTER_API_KEY"
+    },
+    "ollama-local": {
+      "provider": "ollama",
+      "endpoint": "http://127.0.0.1:11434/api/chat",
+      "model": "qwen2.5-coder:3b",
+      "api_key_env": ""
+    },
+    "remote-devbox": {
+      "provider": "ssh",
+      "host": "user@devbox.local",
+      "command": "claude"
+    }
+  }
+}

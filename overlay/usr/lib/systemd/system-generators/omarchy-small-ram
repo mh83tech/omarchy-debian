@@ -1,0 +1,30 @@
+#!/bin/sh
+# On boards with less than 1.5 GiB RAM (iPad mini 1 has 512 MiB), protect the
+# desktop session working set and keep recently active pages in RAM.
+set -eu
+out=${1:?usage: omarchy-small-ram NORMAL_DIR}
+mem=$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)
+[ "${mem:-0}" -gt 0 ] && [ "$mem" -lt 1536 ] || exit 0
+
+conf=50-omarchy-small-ram.conf
+for unit in user.slice:Slice user-.slice:Slice session-.scope:Scope; do
+    name=${unit%%:*}
+    mkdir -p "$out/$name.d"
+    printf '# omarchy-small-ram (%s MiB RAM)\n[%s]\nMemoryLow=160M\n' \
+        "$mem" "${unit#*:}" > "$out/$name.d/$conf"
+done
+
+mkdir -p "$out/sysinit.target.wants"
+cat > "$out/omarchy-lru-min-ttl.service" <<'UNIT'
+[Unit]
+Description=Keep the last second's working set in RAM (multi-gen LRU)
+DefaultDependencies=no
+Before=sysinit.target
+ConditionPathExists=/sys/kernel/mm/lru_gen/min_ttl_ms
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 1000 > /sys/kernel/mm/lru_gen/min_ttl_ms'
+UNIT
+ln -sf ../omarchy-lru-min-ttl.service "$out/sysinit.target.wants/omarchy-lru-min-ttl.service"

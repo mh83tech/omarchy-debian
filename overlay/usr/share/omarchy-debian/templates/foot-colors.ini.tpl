@@ -1,0 +1,22 @@
+# Omarchy Debian foot colors - {name}
+[colors]
+background={background_hex}
+foreground={foreground_hex}
+selection-background={selection_hex}
+selection-foreground={bright_foreground_hex}
+regular0={dark_background_hex}
+regular1={red_hex}
+regular2={green_hex}
+regular3={yellow_hex}
+regular4={blue_hex}
+regular5={magenta_hex}
+regular6={cyan_hex}
+regular7={foreground_hex}
+bright0={muted_hex}
+bright1={red_hex}
+bright2={green_hex}
+bright3={yellow_hex}
+bright4={accent_hex}
+bright5={magenta_hex}
+bright6={cyan_hex}
+bright7={bright_foreground_hex}

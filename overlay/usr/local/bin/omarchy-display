@@ -1,0 +1,62 @@
+#!/bin/sh
+# Brightness, manual screen rotation, auto-rotate lock, and OSK controls.
+set -eu
+
+LOCK_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/rotation-locked"
+
+get_output() {
+    wlr-randr 2>/dev/null | awk '/^[^ ]/ {print $1; exit}'
+}
+
+rotate_to() {
+    out=$(get_output)
+    [ -n "$out" ] && wlr-randr --output "$out" --transform "$1"
+}
+
+if [ "${1:-}" = "brightness" ] && [ -n "${2:-}" ]; then
+    brightnessctl set "$2" >/dev/null 2>&1 || true
+    exit 0
+fi
+
+lock_label="Lock Auto-Rotate"
+[ -f "$LOCK_FILE" ] && lock_label="Unlock Auto-Rotate"
+
+MENU=$(cat <<EOF
+Brightness 100%
+Brightness 75%
+Brightness 50%
+Brightness 25%
+Brightness 10%
+Rotate Normal (0°)
+Rotate 90°
+Rotate 180°
+Rotate 270°
+$lock_label
+Toggle Keyboard
+EOF
+)
+
+choice=$(printf '%s\n' "$MENU" | fuzzel --dmenu --prompt "Display > ") || exit 0
+case "$choice" in
+    "Brightness 100%") brightnessctl set 100% ;;
+    "Brightness 75%") brightnessctl set 75% ;;
+    "Brightness 50%") brightnessctl set 50% ;;
+    "Brightness 25%") brightnessctl set 25% ;;
+    "Brightness 10%") brightnessctl set 10% ;;
+    "Rotate Normal (0°)") rotate_to normal ;;
+    "Rotate 90°") rotate_to 90 ;;
+    "Rotate 180°") rotate_to 180 ;;
+    "Rotate 270°") rotate_to 270 ;;
+    "Lock Auto-Rotate")
+        mkdir -p "$(dirname "$LOCK_FILE")"
+        : > "$LOCK_FILE"
+        notify-send "Display" "Auto-rotate locked" 2>/dev/null || true
+        ;;
+    "Unlock Auto-Rotate")
+        rm -f "$LOCK_FILE"
+        notify-send "Display" "Auto-rotate unlocked" 2>/dev/null || true
+        ;;
+    "Toggle Keyboard")
+        exec omarchy-kbd toggle
+        ;;
+esac

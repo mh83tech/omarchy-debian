@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 480" width="480" height="480">
+  <rect width="480" height="480" fill="none"/>
+  <rect x="44" y="44" width="392" height="392" rx="48" fill="none" stroke="#c0caf5" stroke-width="14"/>
+  <rect x="76" y="76" width="328" height="328" rx="30" fill="#1a1b26" stroke="#7aa2f7" stroke-width="4"/>
+  <path d="M148 164 L214 230 L148 296" fill="none" stroke="#7aa2f7" stroke-width="26" stroke-linecap="square" stroke-linejoin="miter"/>
+  <line x1="234" y1="296" x2="332" y2="296" stroke="#c0caf5" stroke-width="24" stroke-linecap="square"/>
+  <rect x="132" y="344" width="216" height="8" rx="4" fill="#414868"/>
+  <rect x="132" y="344" width="128" height="8" rx="4" fill="#7aa2f7"/>
+  <text x="240" y="138" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="24" font-weight="700" letter-spacing="8" fill="#c0caf5">OMARCHY</text>
+  <text x="240" y="384" text-anchor="middle" font-family="DejaVu Sans Mono, monospace" font-size="18" font-weight="600" letter-spacing="6" fill="#7aa2f7">DEBIAN ARMHF</text>
+</svg>

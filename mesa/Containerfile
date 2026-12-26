@@ -1,0 +1,37 @@
+# Cross-compilation container for OrchardLinux/mesa (PowerVR SGX543 + softpipe) targeting Debian 13 armhf.
+FROM docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN dpkg --add-architecture armhf \
+ && apt-get update -q \
+ && apt-get install -y -q --no-install-recommends \
+    crossbuild-essential-armhf \
+    meson \
+    ninja-build \
+    pkg-config \
+    bison \
+    flex \
+    python3 \
+    python3-mako \
+    python3-yaml \
+    python3-ply \
+    python3-packaging \
+    wayland-protocols \
+    libwayland-bin \
+    curl \
+    ca-certificates \
+    tar \
+    gzip \
+    xz-utils \
+    libdrm-dev:armhf \
+    libwayland-dev:armhf \
+    libwayland-egl-backend-dev:armhf \
+    libexpat1-dev:armhf \
+    zlib1g-dev:armhf \
+    libglvnd-dev:armhf \
+    libudev-dev:armhf \
+    libelf-dev:armhf \
+    libgles-dev:armhf \
+    libegl-dev:armhf \
+ && rm -rf /var/lib/apt/lists/*

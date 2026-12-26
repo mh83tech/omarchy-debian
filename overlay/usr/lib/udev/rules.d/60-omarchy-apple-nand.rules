@@ -1,0 +1,3 @@
+# Apple raw NAND behind SFTL: no I/O scheduler, 512 KiB read-ahead, bounded dirty writeback.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="applesftl[0-9]", ATTR{queue/read_ahead_kb}="512", ATTR{queue/scheduler}="none"
+ACTION=="add", SUBSYSTEM=="block", KERNEL=="applesftl[0-9]", RUN+="/usr/sbin/sysctl -q -w vm.dirty_background_bytes=16777216 vm.dirty_bytes=67108864"

@@ -1,0 +1,10 @@
+[terminal]
+vt = 1
+
+[default_session]
+command = "/usr/libexec/omarchy-session"
+user = "tablet"
+
+[initial_session]
+command = "/usr/libexec/omarchy-session"
+user = "tablet"

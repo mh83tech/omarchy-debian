@@ -1,0 +1,101 @@
+#!/bin/sh
+# Omarchy Debian Wayland session launcher for iPad mini 1 (A1432 / p105).
+# Probes Orchard's cross-compiled Mesa SGX543 stack in /opt/orchard-mesa when apple-sgx is bound,
+# and falls back cleanly to software pixman rendering if the GPU probe fails or is absent.
+set -u
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=labwc
+export XDG_SESSION_DESKTOP=labwc
+export OMARCHY_PATH=/usr/share/omarchy-debian
+export WLR_LIBINPUT_NO_DEVICES=1
+export MALLOC_ARENA_MAX=2
+export MALLOC_TRIM_THRESHOLD_=65536
+export PATH="/usr/local/bin:/usr/bin:/bin"
+
+# Default to safe software rendering until SGX543 probe passes.
+export WLR_RENDERER=pixman
+export LIBGL_ALWAYS_SOFTWARE=1
+
+log() {
+    if command -v logger >/dev/null 2>&1; then
+        logger -t omarchy-session "$*"
+    else
+        echo "omarchy-session: $*" >&2
+    fi
+}
+
+MESA_PREFIX=/opt/orchard-mesa
+MESA_LIBDIR="$MESA_PREFIX/lib/arm-linux-gnueabihf"
+MESA_DRI="$MESA_LIBDIR/dri"
+MESA_GBM="$MESA_LIBDIR/gbm"
+MESA_VENDOR="$MESA_PREFIX/share/glvnd/egl_vendor.d/50_mesa.json"
+GPU_PROBE=/usr/lib/omarchy-debian/gpu-probe
+
+# Detect apple-sgx render node (A5 PowerVR SGX543MP2 shares one DRM device with display).
+gpu_node=""
+display_node=""
+for node in /sys/class/drm/renderD*; do
+    [ -e "$node/device/driver" ] || continue
+    drv=$(basename "$(readlink -f "$node/device/driver")")
+    if [ "$drv" = "apple-sgx" ]; then
+        gpu_node="/dev/dri/$(basename "$node")"
+        gpu_dev=$(readlink -f "$node/device")
+        for card in /sys/class/drm/card*; do
+            case "$(basename "$card")" in
+                card[0-9]*)
+                    [ "$(readlink -f "$card/device")" = "$gpu_dev" ] || continue
+                    display_node="/dev/dri/$(basename "$card")"
+                    ;;
+            esac
+        done
+        break
+    fi
+done
+
+has_gallium=0
+for g in "$MESA_LIBDIR"/libgallium-*.so; do
+    [ -f "$g" ] && has_gallium=1 && break
+done
+
+if [ -n "$gpu_node" ] && [ -n "$display_node" ] && [ -x "$GPU_PROBE" ] && [ "$has_gallium" -eq 1 ] && [ -f "$MESA_LIBDIR/libEGL_mesa.so.0" ] && [ -f "$MESA_LIBDIR/libgbm.so.1" ] && [ -f "$MESA_GBM/dri_gbm.so" ] && [ -f "$MESA_VENDOR" ]; then
+    # Wait briefly for udev seat ACL/group permissions on devtmpfs DRM nodes.
+    i=0
+    while [ "$i" -lt 30 ] && { [ ! -r "$gpu_node" ] || [ ! -w "$gpu_node" ] || [ ! -r "$display_node" ] || [ ! -w "$display_node" ]; }; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+
+    probe_out=$(
+        env \
+            LD_LIBRARY_PATH="$MESA_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            LIBGL_DRIVERS_PATH="$MESA_DRI" \
+            GBM_BACKENDS_PATH="$MESA_GBM" \
+            __EGL_VENDOR_LIBRARY_FILENAMES="$MESA_VENDOR" \
+            timeout 8 "$GPU_PROBE" "$gpu_node" "$display_node" 2>&1
+    )
+    probe_rc=$?
+    if [ "$probe_rc" -eq 0 ]; then
+        unset LIBGL_ALWAYS_SOFTWARE
+        export WLR_RENDERER=gles2
+        export WLR_DRM_DEVICES="$display_node"
+        export WLR_RENDER_DRM_DEVICE="$gpu_node"
+        export LD_LIBRARY_PATH="$MESA_LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+        export LIBGL_DRIVERS_PATH="$MESA_DRI"
+        export GBM_BACKENDS_PATH="$MESA_GBM"
+        export __EGL_VENDOR_LIBRARY_FILENAMES="$MESA_VENDOR"
+        log "GPU enabled: $probe_out"
+    else
+        log "GPU probe failed (rc=$probe_rc), using pixman software renderer: $probe_out"
+    fi
+else
+    log "Using pixman software renderer (gpu=$gpu_node display=$display_node)"
+fi
+
+# Ensure user runtime dir and D-Bus session bus exist.
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+    exec /usr/bin/labwc
+else
+    exec /usr/bin/dbus-run-session -- /usr/bin/labwc
+fi

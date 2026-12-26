@@ -1,0 +1,18 @@
+#!/bin/sh
+# Omarchy Debian labwc autostart
+
+BG=$(cat "$HOME/.config/omarchy/background" 2>/dev/null || echo "#13141c")
+swaybg -c "$BG" >/dev/null 2>&1 &
+mako >/dev/null 2>&1 &
+waybar >/dev/null 2>&1 &
+
+# Ensure audio daemons run even if started without a systemd user session.
+if ! pgrep -x pipewire >/dev/null 2>&1 && command -v pipewire >/dev/null 2>&1; then
+    pipewire >/dev/null 2>&1 &
+    sleep 0.3
+    command -v wireplumber >/dev/null 2>&1 && wireplumber >/dev/null 2>&1 &
+    command -v pipewire-pulse >/dev/null 2>&1 && pipewire-pulse >/dev/null 2>&1 &
+fi
+
+# Start display auto-rotation listener in background.
+command -v omarchy-autorotate >/dev/null 2>&1 && omarchy-autorotate >/dev/null 2>&1 &

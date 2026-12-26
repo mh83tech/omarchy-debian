@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Render and apply an Omarchy Debian theme across labwc, waybar, fuzzel, foot, mako, nvim, btop, and tmux."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tomllib
+
+DEFAULT_DATA_DIR = Path(os.environ.get('OMARCHY_PATH', '/usr/share/omarchy-debian'))
+
+TARGETS = (
+    ('labwc-themerc.tpl', '.local/share/themes/Omarchy-Current/openbox-3/themerc'),
+    ('waybar-colors.css.tpl', '.config/waybar/colors.css'),
+    ('fuzzel.ini.tpl', '.config/fuzzel/fuzzel.ini'),
+    ('foot-colors.ini.tpl', '.config/foot/colors.ini'),
+    ('mako-config.tpl', '.config/mako/config'),
+    ('nvim-omarchy.lua.tpl', '.config/nvim/colors/omarchy.lua'),
+    ('btop-omarchy.theme.tpl', '.config/btop/themes/omarchy.theme'),
+    ('tmux-omarchy.conf.tpl', '.config/tmux/omarchy-theme.conf'),
+)
+
+
+def list_themes(data_dir):
+    themes_dir = Path(data_dir) / 'themes'
+    if not themes_dir.is_dir():
+        return []
+    return sorted(p.name for p in themes_dir.iterdir() if (p / 'colors.toml').is_file())
+
+
+def load_palette(data_dir, theme_name):
+    colors_path = Path(data_dir) / 'themes' / theme_name / 'colors.toml'
+    if not colors_path.is_file():
+        available = ', '.join(list_themes(data_dir))
+        raise SystemExit(f'Unknown theme {theme_name!r}. Available: {available}')
+    raw = tomllib.loads(colors_path.read_text())
+    ctx = dict(raw)
+    for key, value in list(raw.items()):
+        if isinstance(value, str) and value.startswith('#'):
+            ctx[f'{key}_hex'] = value[1:]
+    return ctx
+
+
+def render_theme(theme_name, home, data_dir=DEFAULT_DATA_DIR):
+    ctx = load_palette(data_dir, theme_name)
+    templates_dir = Path(data_dir) / 'templates'
+    home = Path(home)
+    written = []
+    for tpl_name, rel_dest in TARGETS:
+        tpl_path = templates_dir / tpl_name
+        dest = home / rel_dest
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(tpl_path.read_text().format_map(ctx))
+        written.append(dest)
+    state_file = home / '.config/omarchy/theme'
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(theme_name + '\n')
+    bg_file = home / '.config/omarchy/background'
+    bg_file.write_text(ctx['dark_background'] + '\n')
+    return ctx, written
+
+
+def try_run(cmd):
+    if shutil.which(cmd[0]):
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def reload_session(ctx):
+    if not os.environ.get('WAYLAND_DISPLAY'):
+        return
+    try_run(['labwc', '--reconfigure'])
+    try_run(['pkill', '-USR2', 'waybar'])
+    try_run(['makoctl', 'reload'])
+    # Refresh swaybg wallpaper to the new dark background color.
+    if shutil.which('swaybg'):
+        subprocess.run(['pkill', '-x', 'swaybg'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        subprocess.Popen(
+            ['swaybg', '-c', ctx['dark_background']],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    conf = Path.home() / '.config/tmux/omarchy-theme.conf'
+    if shutil.which('tmux') and conf.is_file():
+        try_run(['tmux', 'source-file', str(conf)])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('theme', nargs='?', help='theme name (omit to pick via fuzzel or list)')
+    parser.add_argument('--list', action='store_true', help='list available themes')
+    parser.add_argument('--no-reload', action='store_true', help='render files without reloading live apps')
+    parser.add_argument('--home', type=Path, default=Path.home(), help='target home directory')
+    parser.add_argument('--data-dir', type=Path, default=DEFAULT_DATA_DIR, help='themes/templates base directory')
+    args = parser.parse_args()
+
+    if args.list:
+        for name in list_themes(args.data_dir):
+            print(name)
+        return
+
+    theme_name = args.theme
+    if not theme_name:
+        themes = list_themes(args.data_dir)
+        if os.environ.get('WAYLAND_DISPLAY') and shutil.which('fuzzel'):
+            proc = subprocess.run(
+                ['fuzzel', '--dmenu', '--prompt', 'Theme > '],
+                input='\n'.join(themes) + '\n',
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            theme_name = proc.stdout.strip()
+            if not theme_name:
+                return
+        else:
+            for name in themes:
+                print(name)
+            return
+
+    ctx, _ = render_theme(theme_name, args.home, args.data_dir)
+    if not args.no_reload:
+        reload_session(ctx)
+        if os.environ.get('WAYLAND_DISPLAY') and shutil.which('notify-send'):
+            try_run(['notify-send', 'Omarchy Theme', f"Applied {ctx.get('name', theme_name)}"])
+    print(f"Applied theme: {theme_name}")
+
+
+if __name__ == '__main__':
+    main()
