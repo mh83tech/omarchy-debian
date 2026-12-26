@@ -61,12 +61,12 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${{ inputs.tag || github.ref_name }}"
-          PYTHONPATH=.orchard/src .venv/bin/python -m orchard.image.publish \
-            --distro omarchy-debian \
+          .venv/bin/python publish.py \
+            --release-dir "out/releases/$VERSION" \
             --repository "${{ github.repository }}" \
             --tag "$VERSION" \
-            --release-dir "out/releases/$VERSION" \
-            --output "out/publication"
+            --output "out/publication" \
+            --orchard .orchard
           gh release create "$VERSION" out/publication/* \
             --draft \
             --title "Omarchy Debian $VERSION (iPad mini 1 / armhf)" \
